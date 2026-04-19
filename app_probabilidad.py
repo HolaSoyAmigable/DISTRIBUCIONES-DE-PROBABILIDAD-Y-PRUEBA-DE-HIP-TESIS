@@ -10,7 +10,6 @@ import google.generativeai as genai
 # Configuración y Autenticación
 # ==========================================
 def configure_gemini():
-    """Configura la API de Google Gemini."""
     api_key = st.secrets.get("GEMINI_API_KEY") 
     if api_key:
         genai.configure(api_key=api_key)
@@ -21,15 +20,16 @@ def configure_gemini():
 # Módulo 1: Carga de Datos
 # ==========================================
 def load_data():
-    """Permite cargar un CSV o generar datos sintéticos."""
     st.header("1. Carga de Datos")
     data_source = st.radio("Selecciona la fuente de datos:", ("Generación Sintética", "Cargar CSV"))
     
-    df = None
+    if "df" not in st.session_state:
+        st.session_state.df = None
+
     if data_source == "Cargar CSV":
         uploaded_file = st.file_uploader("Sube tu archivo CSV", type=["csv"])
         if uploaded_file is not None:
-            df = pd.read_csv(uploaded_file)
+            st.session_state.df = pd.read_csv(uploaded_file)
     else:
         n_samples = st.number_input("Tamaño de muestra (n ≥ 30)", min_value=30, value=100)
         mean = st.number_input("Media poblacional", value=50.0)
@@ -37,18 +37,17 @@ def load_data():
         if st.button("Generar Datos"):
             np.random.seed(42)
             data = np.random.normal(loc=mean, scale=std, size=n_samples)
-            df = pd.DataFrame({"Variable_Estudio": data})
+            st.session_state.df = pd.DataFrame({"Variable_Estudio": data})
     
-    if df is not None:
+    if st.session_state.df is not None:
         st.write("Vista previa de los datos:")
-        st.dataframe(df.head())
-    return df
+        st.dataframe(st.session_state.df.head())
+    return st.session_state.df
 
 # ==========================================
 # Módulo 2: Visualización
 # ==========================================
 def visualize_distributions(df):
-    """Genera Histograma, KDE, Boxplot y cuestionario para el estudiante."""
     st.header("2. Visualización de Distribuciones")
     column = st.selectbox("Selecciona la variable a analizar", df.columns)
     
@@ -76,7 +75,6 @@ def visualize_distributions(df):
 # Módulo 3: Pruebas Estadísticas (Prueba Z)
 # ==========================================
 def hypothesis_testing(df, column):
-    """Ejecuta Prueba Z con varianza conocida, muestra n>=30, y grafica regiones."""
     st.header("3. Pruebas de Hipótesis (Prueba Z)")
     
     n = len(df[column])
@@ -97,10 +95,8 @@ def hypothesis_testing(df, column):
     if st.button("Ejecutar Prueba Z"):
         sample_mean = df[column].mean()
         
-        # Cálculo del estadístico Z
         z_stat = (sample_mean - mu_0) / (sigma / np.sqrt(n))
         
-        # Cálculo de P-value y Z crítico según el tipo de prueba
         if test_type == "Bilateral":
             p_value = 2 * (1 - stats.norm.cdf(abs(z_stat)))
             z_crit = stats.norm.ppf(1 - alpha/2)
@@ -109,38 +105,43 @@ def hypothesis_testing(df, column):
             p_value = 1 - stats.norm.cdf(z_stat)
             z_crit = stats.norm.ppf(1 - alpha)
             reject_h0 = z_stat > z_crit
-        else: # Cola izquierda
+        else:
             p_value = stats.norm.cdf(z_stat)
             z_crit = stats.norm.ppf(alpha)
             reject_h0 = z_stat < z_crit
 
-        # Mostrar resultados numéricos
-        st.subheader("Resultados")
-        st.write(f"**Estadístico Z calculado:** {z_stat:.4f}")
-        st.write(f"**p-value:** {p_value:.4f}")
-        st.write(f"**Decisión Automática:** {'Rechazar H0' if reject_h0 else 'No rechazar H0'}")
-
-        # Gráfica de la curva con zona de rechazo
-        plot_critical_regions(z_stat, z_crit, test_type, alpha)
-
-        return {
+        st.session_state.test_results = {
             "sample_mean": sample_mean, "mu_0": mu_0, "n": n, "sigma": sigma,
             "alpha": alpha, "test_type": test_type, "z_stat": z_stat, 
-            "p_value": p_value, "reject": reject_h0
+            "p_value": p_value, "reject": reject_h0, "z_crit": z_crit
         }
+
+    if "test_results" in st.session_state:
+        res = st.session_state.test_results
+        st.subheader("Resultados")
+        st.write(f"**Estadístico Z calculado:** {res['z_stat']:.4f}")
+        st.write(f"**p-value:** {res['p_value']:.4f}")
+        st.write(f"**Decisión Automática:** {'Rechazar H0' if res['reject'] else 'No rechazar H0'}")
+
+        plot_critical_regions(res['z_stat'], res['z_crit'], res['test_type'], res['alpha'])
+        return res
+
     return None
 
 def plot_critical_regions(z_stat, z_crit, test_type, alpha):
-    """Grafica la distribución normal estándar y sombrea la zona de rechazo."""
     fig, ax = plt.subplots()
     x = np.linspace(-4, 4, 1000)
     y = stats.norm.pdf(x)
     ax.plot(x, y, label="Distribución Normal Estándar")
     
-    # Lógica para rellenar área de rechazo según test_type...
-    # (El estudiante completará la lógica de sombreado con ax.fill_between)
-    
-    ax.axvline(z_stat, color='red', linestyle='--', label=f'Z calculado: {z_stat:.2f}')
+    if test_type == "Bilateral":
+        ax.fill_between(x, y, where=(x < -z_crit) | (x > z_crit), color='red', alpha=0.3, label='Zona de Rechazo')
+    elif test_type == "Cola derecha":
+        ax.fill_between(x, y, where=(x > z_crit), color='red', alpha=0.3, label='Zona de Rechazo')
+    else:
+        ax.fill_between(x, y, where=(x < z_crit), color='red', alpha=0.3, label='Zona de Rechazo')
+        
+    ax.axvline(z_stat, color='black', linestyle='--', label=f'Z calculado: {z_stat:.2f}')
     ax.legend()
     st.pyplot(fig)
 
@@ -148,7 +149,6 @@ def plot_critical_regions(z_stat, z_crit, test_type, alpha):
 # Módulo 4: Asistente IA (Gemini)
 # ==========================================
 def ai_assistant(test_results):
-    """Envía los resultados a Gemini para su interpretación."""
     st.header("4. Asistente de IA (Gemini)")
     
     if test_results is not None:
@@ -166,19 +166,23 @@ def ai_assistant(test_results):
         st.code(prompt, language='markdown')
         
         if st.button("Consultar a Gemini"):
-            try:
-                model = genai.GenerativeModel('gemini-2.5-flash')
-                response = model.generate_content(prompt)
-                st.write("**Interpretación de la IA:**")
-                st.write(response.text)
+            with st.spinner("Consultando a Gemini, por favor espera..."):
+                try:
+                    model = genai.GenerativeModel('gemini-2.5-flash')
+                    response = model.generate_content(prompt)
+                    st.session_state.ai_response = response.text
+                except Exception as e:
+                    st.error(f"Error detallado de la API: {e}")
                 
-                st.subheader("Tu conclusión")
-                st.text_area("Compara la respuesta de la IA con tu propia decisión:")
-            except Exception as e:
-                st.error(f"Error de conexión con la API: {e}")
+        if "ai_response" in st.session_state:
+            st.write("**Interpretación de la IA:**")
+            st.write(st.session_state.ai_response)
+            
+            st.subheader("Tu conclusión")
+            st.text_area("Compara la respuesta de la IA con tu propia decisión:")
     else:
         st.warning("Ejecuta la prueba estadística primero para consultar a la IA.")
-
+        
 # ==========================================
 # Estructura Principal
 # ==========================================
